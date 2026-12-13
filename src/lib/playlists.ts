@@ -118,7 +118,7 @@ export function parsePLS(content: string, baseUrl: string): PlaylistEntry[] {
   }
 
   const entries: PlaylistEntry[] = []
-  for (const [index, record] of [...fields.entries()].sort((a, b) => a[0] - b[0])) {
+  for (const [, record] of [...fields.entries()].sort((a, b) => a[0] - b[0])) {
     if (!record.url) continue
     const url = resolveMediaUrl(record.url, baseUrl)
     if (!url) continue
