@@ -1,18 +1,27 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import shaka from 'shaka-player'
 import {
   Activity, AudioLines, CircleHelp, Clapperboard, Film, Link2,
   ListMusic, Maximize2, MonitorPlay, Pause, Play, Radio,
   Settings2, ShieldCheck, Volume2, Waves, X
 } from 'lucide-react'
 
-type SourceKind = 'video' | 'audio' | 'stream' | 'playlist' | 'unknown'
+type SourceKind = 'video' | 'audio' | 'hls' | 'dash' | 'playlist' | 'unknown'
+type PlayerStatus = 'IDLE' | 'INITIALIZING' | 'READY' | 'PLAYING' | 'PAUSED' | 'ERROR'
 
 function classifySource(value: string): SourceKind {
-  const url = value.toLowerCase().split('?')[0]
-  if (/\.(m3u8?|mpd)$/.test(url)) return 'stream'
-  if (/\.(mp3|wav|ogg|oga|m4a|aac|flac|opus)$/.test(url)) return 'audio'
-  if (/\.(mp4|webm|ogv|mov|m4v)$/.test(url)) return 'video'
-  if (/\.(pls|xspf)$/.test(url)) return 'playlist'
+  let pathname = ''
+  try {
+    pathname = new URL(value).pathname.toLowerCase()
+  } catch {
+    return 'unknown'
+  }
+
+  if (pathname.endsWith('.m3u8')) return 'hls'
+  if (pathname.endsWith('.mpd')) return 'dash'
+  if (/\.(m3u|pls|xspf)$/.test(pathname)) return 'playlist'
+  if (/\.(mp3|wav|ogg|oga|m4a|aac|flac|opus)$/.test(pathname)) return 'audio'
+  if (/\.(mp4|webm|ogv|mov|m4v|mkv)$/.test(pathname)) return 'video'
   return 'unknown'
 }
 
@@ -21,8 +30,72 @@ function App() {
   const [activeUrl, setActiveUrl] = useState('')
   const [kind, setKind] = useState<SourceKind>('unknown')
   const [error, setError] = useState('')
-  const [playing, setPlaying] = useState(false)
-  const mediaRef = useRef<HTMLMediaElement>(null)
+  const [status, setStatus] = useState<PlayerStatus>('IDLE')
+  const [muted, setMuted] = useState(false)
+  const mediaRef = useRef<HTMLMediaElement | null>(null)
+
+  useEffect(() => {
+    const media = mediaRef.current
+    if (!activeUrl || !media) return
+
+    let cancelled = false
+    setError('')
+    setStatus('INITIALIZING')
+
+    if (kind === 'hls' || kind === 'dash') {
+      const video = media as HTMLVideoElement
+      const player = new shaka.Player()
+
+      const onPlayerError = (event: Event) => {
+        const detail = (event as Event & { detail?: { code?: number; message?: string } }).detail
+        if (cancelled) return
+        setStatus('ERROR')
+        setError(
+          detail?.code
+            ? `پخش استریم با خطای موتور Shaka مواجه شد (کد ${detail.code}). دسترسی CORS و آدرس Manifest را بررسی کنید.`
+            : 'پخش استریم ناموفق بود. آدرس و دسترسی منبع را بررسی کنید.',
+        )
+      }
+
+      player.addEventListener('error', onPlayerError)
+
+      const initialize = async () => {
+        try {
+          shaka.polyfill.installAll()
+          if (!shaka.Player.isBrowserSupported()) {
+            throw new Error('این مرورگر از موتور پخش Shaka پشتیبانی نمی‌کند.')
+          }
+          await player.attach(video)
+          await player.load(activeUrl)
+          if (!cancelled) setStatus('READY')
+        } catch (reason) {
+          if (cancelled) return
+          setStatus('ERROR')
+          const message = reason instanceof Error ? reason.message : 'Unknown playback error'
+          setError(`بارگذاری استریم انجام نشد: ${message}`)
+        }
+      }
+
+      void initialize()
+
+      return () => {
+        cancelled = true
+        player.removeEventListener('error', onPlayerError)
+        void player.destroy()
+      }
+    }
+
+    media.src = activeUrl
+    media.load()
+    setStatus('READY')
+
+    return () => {
+      cancelled = true
+      media.pause()
+      media.removeAttribute('src')
+      media.load()
+    }
+  }, [activeUrl, kind])
 
   const loadSource = () => {
     const value = url.trim()
@@ -30,6 +103,7 @@ function App() {
       setError('لطفاً ابتدا یک لینک رسانه وارد کنید.')
       return
     }
+
     try {
       const parsed = new URL(value)
       if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('protocol')
@@ -37,31 +111,50 @@ function App() {
       setError('لینک معتبر نیست. آدرس باید با http:// یا https:// شروع شود.')
       return
     }
+
     setError('')
+    setStatus('INITIALIZING')
     setKind(classifySource(value))
     setActiveUrl(value)
-    setPlaying(false)
   }
 
   const togglePlayback = async () => {
     const media = mediaRef.current
-    if (!media) return
+    if (!media || kind === 'playlist') return
+
     if (media.paused) {
       try {
         await media.play()
-        setPlaying(true)
       } catch {
-        setError('مرورگر نتوانست این منبع را پخش کند. سازگاری فرمت و دسترسی منبع را بررسی کنید.')
+        setStatus('ERROR')
+        setError('پخش شروع نشد. سازگاری فرمت، مجوز پخش و دسترسی منبع را بررسی کنید.')
       }
     } else {
       media.pause()
-      setPlaying(false)
+    }
+  }
+
+  const toggleMute = () => {
+    const nextMuted = !muted
+    setMuted(nextMuted)
+    if (mediaRef.current) mediaRef.current.muted = nextMuted
+  }
+
+  const toggleFullscreen = async () => {
+    const media = mediaRef.current
+    if (!media) return
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await media.requestFullscreen()
+    } catch {
+      setError('مرورگر اجازه ورود به حالت تمام‌صفحه را نداد.')
     }
   }
 
   const isAudio = kind === 'audio'
   const isPlaylist = kind === 'playlist'
-  const isStream = kind === 'stream'
+  const isManifest = kind === 'hls' || kind === 'dash'
+  const mediaLabel = kind === 'hls' ? 'HLS STREAM' : kind === 'dash' ? 'MPEG-DASH' : kind.toUpperCase()
 
   return (
     <main className="app-shell">
@@ -112,12 +205,16 @@ function App() {
         <div className="player-panel">
           <div className="player-topline">
             <div className="player-title"><span className="live-indicator" /> PLAYER WINDOW</div>
-            <span className="player-resolution">AUTO DETECT</span>
+            <span className="player-resolution">{status}</span>
           </div>
           <div className={`player-screen ${isAudio ? 'audio-screen' : ''}`}>
             {activeUrl ? (
               isPlaylist ? (
-                <div className="empty-state"><ListMusic size={42} /><h3>Playlist source detected</h3><p>Playlist parsing will be enabled in an upcoming playback module.</p></div>
+                <div className="empty-state">
+                  <ListMusic size={42} />
+                  <h3>Playlist source detected</h3>
+                  <p>M3U, PLS and XSPF parsing will be added in the playlist module.</p>
+                </div>
               ) : (
                 <>
                   {isAudio ? (
@@ -126,28 +223,31 @@ function App() {
                       <div className="audio-bars"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div>
                       <span>AUDIO SOURCE</span>
                       <audio
-                        ref={mediaRef as React.RefObject<HTMLAudioElement>}
+                        ref={(element) => { mediaRef.current = element }}
                         className="audio-native"
-                        src={activeUrl}
                         controls
-                        onPlay={() => setPlaying(true)}
-                        onPause={() => setPlaying(false)}
-                        onError={() => setError('مرورگر نتوانست این فایل صوتی را پخش کند. فرمت و دسترسی منبع را بررسی کنید.')}
+                        onPlay={() => setStatus('PLAYING')}
+                        onPause={() => setStatus('PAUSED')}
+                        onError={() => { setStatus('ERROR'); setError('مرورگر نتوانست فایل صوتی را پخش کند. فرمت و دسترسی منبع را بررسی کنید.') }}
                       />
                     </div>
                   ) : (
                     <video
-                      ref={mediaRef as React.RefObject<HTMLVideoElement>}
+                      ref={(element) => { mediaRef.current = element }}
                       className="media-element"
-                      src={!isStream || kind === 'unknown' ? activeUrl : undefined}
                       controls
                       playsInline
-                      onPlay={() => setPlaying(true)}
-                      onPause={() => setPlaying(false)}
-                      onError={() => setError('پخش مستقیم ناموفق بود. ممکن است منبع به HLS/DASH engine، CORS یا کدک سازگار نیاز داشته باشد.')}
+                      onPlay={() => setStatus('PLAYING')}
+                      onPause={() => setStatus('PAUSED')}
+                      onError={() => {
+                        if (!isManifest) {
+                          setStatus('ERROR')
+                          setError('پخش مستقیم ناموفق بود. ممکن است فرمت، کدک یا دسترسی CORS با مرورگر سازگار نباشد.')
+                        }
+                      }}
                     />
                   )}
-                  <div className="source-chip"><span /> SOURCE READY</div>
+                  <div className="source-chip"><span /> {isManifest ? 'SHAKA ENGINE' : 'NATIVE PLAYER'}</div>
                 </>
               )
             ) : (
@@ -160,14 +260,23 @@ function App() {
             )}
           </div>
           <div className="player-controls">
-            <div className="control-left"><button className="play-control" onClick={togglePlayback} disabled={!activeUrl || isPlaylist}><span>{playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</span></button><div><strong>{activeUrl ? (isAudio ? 'Audio source' : isStream ? 'Stream source' : 'Media source') : 'Nothing playing'}</strong><small>{activeUrl ? kind.toUpperCase() : 'Awaiting source'}</small></div></div>
-            <div className="control-right"><span className="control-quality"><Activity size={14} /> {activeUrl ? 'SOURCE LOADED' : 'STANDBY'}</span><button className="icon-button" aria-label="Volume"><Volume2 size={18} /></button><button className="icon-button" aria-label="Fullscreen"><Maximize2 size={17} /></button></div>
+            <div className="control-left">
+              <button className="play-control" onClick={togglePlayback} disabled={!activeUrl || isPlaylist}>
+                <span>{status === 'PLAYING' ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</span>
+              </button>
+              <div><strong>{activeUrl ? (isAudio ? 'Audio source' : 'Media source') : 'Nothing playing'}</strong><small>{activeUrl ? mediaLabel : 'Awaiting source'}</small></div>
+            </div>
+            <div className="control-right">
+              <span className="control-quality"><Activity size={14} /> {status}</span>
+              <button className="icon-button" aria-label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}><Volume2 size={18} /></button>
+              <button className="icon-button" aria-label="Fullscreen" onClick={toggleFullscreen}><Maximize2 size={17} /></button>
+            </div>
           </div>
         </div>
 
         <div className="bottom-grid">
           <div className="info-card"><div className="info-icon"><Clapperboard size={18} /></div><div><strong>One unified player</strong><p>Audio, video, and live media in one workspace.</p></div></div>
-          <div className="info-card"><div className="info-icon"><Activity size={18} /></div><div><strong>Playback intelligence</strong><p>Source detection and diagnostics, built to grow.</p></div></div>
+          <div className="info-card"><div className="info-icon"><Activity size={18} /></div><div><strong>Adaptive stream engine</strong><p>Shaka Player powers HLS and MPEG-DASH playback.</p></div></div>
           <div className="info-card"><div className="info-icon"><ShieldCheck size={18} /></div><div><strong>Built with care</strong><p>Direct playback where possible. No DRM bypass.</p></div></div>
         </div>
       </section>
