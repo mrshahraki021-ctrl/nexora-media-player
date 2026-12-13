@@ -11,7 +11,7 @@ NEXORA is a premium, link-first web media player for direct audio/video URLs, ad
 - Adaptive streaming: Shaka Player (HLS and MPEG-DASH)
 - Playlist parsing: built-in M3U, PLS, and XSPF parsers
 - Backend foundation: Python, FastAPI
-- Local persistence: planned
+- Local persistence: browser localStorage for recent history, favorites, and playback position
 
 ## Current playback support
 
@@ -47,6 +47,7 @@ uvicorn app.main:app --reload
 - Playlist parsing is limited to 2 MB and 500 entries.
 - Only HTTP and HTTPS media URLs are accepted. Embedded credentials and non-web protocols are rejected.
 - Nested playlists are not expanded automatically; load a nested playlist URL separately.
+- Recent history, favorites, and playback position are stored locally in the current browser.
 - HLS manifests (`.m3u8`) are treated as adaptive streams, not ordinary M3U queues.
 
 ## Playback requirements and limitations
@@ -65,4 +66,4 @@ The backend must not fetch arbitrary user-supplied URLs without strict SSRF prot
 
 ## Project status
 
-Early development. The responsive player shell, HLS/DASH playback integration, and remote playlist parsing/queue are implemented. Diagnostics, history, favorites, and advanced stream controls remain planned.
+Early development. The responsive player shell, HLS/DASH playback integration, and remote playlist parsing/queue are implemented. Local history, favorites, and playback-position persistence are implemented. Diagnostics and advanced stream controls remain planned.
