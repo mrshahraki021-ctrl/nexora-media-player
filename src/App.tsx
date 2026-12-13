@@ -1,15 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
-import shaka from 'shaka-player'
 import {
   Activity, AudioLines, ChevronLeft, ChevronRight, CircleHelp, Clapperboard,
   Film, Link2, ListMusic, Maximize2, MonitorPlay, Pause, Play, Radio,
-  Settings2, ShieldCheck, Volume2, Waves, X, Bookmark, History, Trash2
+  Settings2, ShieldCheck, Volume2, Waves, X, Bookmark, History, Trash2,
+  Captions, AudioWaveform, Gauge, ChevronDown, RefreshCw
 } from 'lucide-react'
 import { parsePlaylist, type PlaylistEntry } from './lib/playlists'
 import { readLibrary, recordHistory, savePosition, toggleFavorite, removeHistory, removeFavorite, type LibraryItem } from './lib/library'
 
 type SourceKind = 'video' | 'audio' | 'hls' | 'dash' | 'playlist' | 'unknown'
 type PlayerStatus = 'IDLE' | 'INITIALIZING' | 'READY' | 'PLAYING' | 'PAUSED' | 'ERROR'
+type VariantTrack = { id: number; audioId?: number; language?: string; label?: string | null; active?: boolean; bandwidth?: number; width?: number; height?: number; codecs?: string }
+type TextTrack = { id: number; language?: string; label?: string | null; active?: boolean; kind?: string }
+type PlayerController = {
+  attach: (media: HTMLMediaElement) => Promise<void>
+  load: (url: string) => Promise<void>
+  destroy: () => Promise<void>
+  addEventListener: (type: string, listener: EventListener) => void
+  removeEventListener: (type: string, listener: EventListener) => void
+  getVariantTracks: () => VariantTrack[]
+  getTextTracks: () => TextTrack[]
+  selectVariantTrack: (track: VariantTrack, clearBuffer?: boolean) => void
+  selectTextTrack: (track: TextTrack) => void
+  setTextTrackVisibility: (visible: boolean) => void
+}
 
 function classifySource(value: string): SourceKind {
   let pathname = ''
@@ -43,6 +57,13 @@ function App() {
   const [library, setLibrary] = useState(() => readLibrary())
   const [libraryTab, setLibraryTab] = useState<'recent' | 'favorites'>('recent')
   const [resumePosition, setResumePosition] = useState<number | null>(null)
+  const [variantTracks, setVariantTracks] = useState<VariantTrack[]>([])
+  const [textTracks, setTextTracks] = useState<TextTrack[]>([])
+  const [nativeTextTracks, setNativeTextTracks] = useState<Array<{ index: number; label: string; language: string }>>([])
+  const [selectedTextTrack, setSelectedTextTrack] = useState('off')
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [diagnosticsVersion, setDiagnosticsVersion] = useState(0)
+  const playerRef = useRef<PlayerController | null>(null)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
 
   useEffect(() => {
@@ -96,30 +117,41 @@ function App() {
     setError('')
     setStatus('INITIALIZING')
 
+    setVariantTracks([])
+    setTextTracks([])
+    setNativeTextTracks([])
+    setSelectedTextTrack('off')
+
     if (playbackKind === 'hls' || playbackKind === 'dash') {
       const video = media as HTMLVideoElement
-      shaka.polyfill.installAll()
-      if (!shaka.Player.isBrowserSupported()) {
-        setStatus('ERROR')
-        setError('این مرورگر از قابلیت‌های لازم برای پخش تطبیقی پشتیبانی نمی‌کند.')
-        return
-      }
-      const player = new shaka.Player()
-      const onPlayerError = (event: Event) => {
-        const detail = (event as Event & { detail?: { code?: number } }).detail
-        if (cancelled) return
-        setStatus('ERROR')
-        setError(detail?.code
-          ? `پخش استریم با خطای موتور Shaka مواجه شد (کد ${detail.code}). دسترسی CORS و آدرس Manifest را بررسی کنید.`
-          : 'پخش استریم ناموفق بود. آدرس و دسترسی منبع را بررسی کنید.')
-      }
-
-      player.addEventListener('error', onPlayerError)
       const initialize = async () => {
+        let player: PlayerController | null = null
         try {
+          const shakaModule = await import('shaka-player')
+          if (cancelled) return
+          shakaModule.default.polyfill.installAll()
+          if (!shakaModule.default.Player.isBrowserSupported()) {
+            setStatus('ERROR')
+            setError('این مرورگر از قابلیت‌های لازم برای پخش تطبیقی پشتیبانی نمی‌کند.')
+            return
+          }
+          player = new shakaModule.default.Player() as unknown as PlayerController
+          playerRef.current = player
+          const onPlayerError = (event: Event) => {
+            const detail = (event as Event & { detail?: { code?: number } }).detail
+            if (cancelled) return
+            setStatus('ERROR')
+            setError(detail?.code
+              ? `پخش استریم با خطای موتور Shaka مواجه شد (کد ${detail.code}). دسترسی CORS و آدرس Manifest را بررسی کنید.`
+              : 'پخش استریم ناموفق بود. آدرس و دسترسی منبع را بررسی کنید.')
+          }
+          player.addEventListener('error', onPlayerError)
           await player.attach(video)
           await player.load(playbackUrl)
-          if (!cancelled) setStatus('READY')
+          if (cancelled) return
+          setVariantTracks(player.getVariantTracks())
+          setTextTracks(player.getTextTracks())
+          setStatus('READY')
         } catch (reason) {
           if (cancelled) return
           setStatus('ERROR')
@@ -131,17 +163,31 @@ function App() {
       void initialize()
       return () => {
         cancelled = true
-        player.removeEventListener('error', onPlayerError)
-        void player.destroy()
+        const player = playerRef.current
+        playerRef.current = null
+        if (player) void player.destroy()
       }
     }
 
     media.src = playbackUrl
     media.load()
+    const syncNativeTracks = () => {
+      const tracks = Array.from(media.textTracks).map((track, index) => ({
+        index,
+        label: track.label || track.language || `Subtitle ${index + 1}`,
+        language: track.language || '',
+      }))
+      setNativeTextTracks(tracks)
+      setDiagnosticsVersion((value) => value + 1)
+    }
+    media.addEventListener('loadedmetadata', syncNativeTracks)
+    media.addEventListener('addtrack', syncNativeTracks)
     setStatus('READY')
     return () => {
       cancelled = true
       media.pause()
+      media.removeEventListener('loadedmetadata', syncNativeTracks)
+      media.removeEventListener('addtrack', syncNativeTracks)
       media.removeAttribute('src')
       media.load()
     }
@@ -290,6 +336,38 @@ function App() {
     setLoadVersion((version) => version + 1)
     setResumePosition(item.position > 5 ? item.position : null)
   }
+
+  const selectAudioTrack = (trackId: number) => {
+    const player = playerRef.current
+    const track = player?.getVariantTracks().find((item) => item.id === trackId)
+    if (!player || !track) return
+    player.selectVariantTrack(track, true)
+    setVariantTracks(player.getVariantTracks())
+  }
+
+  const selectSubtitleTrack = (value: string) => {
+    setSelectedTextTrack(value)
+    if (playerRef.current) {
+      if (value === 'off') {
+        playerRef.current.setTextTrackVisibility(false)
+      } else {
+        const track = playerRef.current.getTextTracks().find((item) => item.id === Number(value))
+        if (track) {
+          playerRef.current.selectTextTrack(track)
+          playerRef.current.setTextTrackVisibility(true)
+        }
+      }
+      setTextTracks(playerRef.current.getTextTracks())
+      return
+    }
+    const media = mediaRef.current
+    if (!media) return
+    Array.from(media.textTracks).forEach((track, index) => {
+      track.mode = value === String(index) ? 'showing' : 'disabled'
+    })
+  }
+
+  const refreshDiagnostics = () => setDiagnosticsVersion((value) => value + 1)
 
   const applyResumePosition = (event: React.SyntheticEvent<HTMLMediaElement>) => {
     if (resumePosition === null) return
@@ -448,6 +526,48 @@ function App() {
               </div>
             ) : (
               <div className="playlist-empty">{playlistLoading ? 'Loading playlist entries…' : 'No playlist entries to display.'}</div>
+            )}
+          </section>
+        )}
+
+        {playbackUrl && (
+          <section className="advanced-panel">
+            <div className="advanced-heading">
+              <div><div className="playlist-title"><Settings2 size={17} /> PLAYBACK TOOLS</div><p>Audio, subtitle and stream diagnostics controls</p></div>
+              <button className="diagnostics-toggle" onClick={() => { setDiagnosticsOpen((value) => !value); refreshDiagnostics() }}>
+                <Gauge size={14} /> {diagnosticsOpen ? 'Hide diagnostics' : 'Diagnostics'} <ChevronDown size={14} className={diagnosticsOpen ? 'rotated' : ''} />
+              </button>
+            </div>
+            <div className="track-controls">
+              <label className="track-select">
+                <span><AudioWaveform size={14} /> AUDIO / QUALITY</span>
+                <select value={String(variantTracks.find((track) => track.active)?.id ?? '')} onChange={(event) => selectAudioTrack(Number(event.target.value))} disabled={!variantTracks.length}>
+                  {!variantTracks.length && <option value="">Native / unavailable</option>}
+                  {variantTracks.map((track) => <option key={track.id} value={track.id}>{[track.label, track.language, track.height ? `${track.height}p` : '', track.bandwidth ? `${Math.round(track.bandwidth / 1000)} kbps` : ''].filter(Boolean).join(' · ') || `Variant ${track.id}`}</option>)}
+                </select>
+              </label>
+              <label className="track-select">
+                <span><Captions size={14} /> SUBTITLES</span>
+                <select value={selectedTextTrack} onChange={(event) => selectSubtitleTrack(event.target.value)} disabled={!textTracks.length && !nativeTextTracks.length}>
+                  <option value="off">Off</option>
+                  {textTracks.map((track) => <option key={track.id} value={String(track.id)}>{[track.label, track.language, track.kind].filter(Boolean).join(' · ') || `Subtitle ${track.id}`}</option>)}
+                  {nativeTextTracks.map((track) => <option key={track.index} value={String(track.index)}>{[track.label, track.language].filter(Boolean).join(' · ')}</option>)}
+                </select>
+              </label>
+            </div>
+            {diagnosticsOpen && (
+              <div className="diagnostics-grid">
+                <div><small>ENGINE</small><strong>{isManifest ? 'Shaka Player' : 'Browser Native'}</strong></div>
+                <div><small>STREAM TYPE</small><strong>{mediaLabel}</strong></div>
+                <div><small>PLAYER STATE</small><strong>{status}</strong></div>
+                <div><small>RESOLUTION</small><strong>{mediaRef.current?.videoWidth ? `${mediaRef.current.videoWidth} × ${mediaRef.current.videoHeight}` : 'Not reported'}</strong></div>
+                <div><small>DURATION</small><strong>{mediaRef.current && Number.isFinite(mediaRef.current.duration) ? new Date(mediaRef.current.duration * 1000).toISOString().slice(11, 19) : 'Live / unknown'}</strong></div>
+                <div><small>BUFFERED</small><strong>{mediaRef.current?.buffered.length ? `${Math.round(mediaRef.current.buffered.end(mediaRef.current.buffered.length - 1) - (mediaRef.current.currentTime || 0))} sec ahead` : 'No buffer data'}</strong></div>
+                <div><small>NETWORK</small><strong>{['Empty', 'Idle', 'Loading', 'No source'][mediaRef.current?.networkState ?? 0]}</strong></div>
+                <div><small>READY STATE</small><strong>{['Nothing', 'Metadata', 'Current data', 'Future data', 'Enough data'][mediaRef.current?.readyState ?? 0]}</strong></div>
+                <div className="diagnostics-source"><small>MEDIA SOURCE</small><strong>{playbackUrl}</strong></div>
+                <button className="diagnostics-refresh" onClick={refreshDiagnostics}><RefreshCw size={13} /> Refresh report · {diagnosticsVersion}</button>
+              </div>
             )}
           </section>
         )}
