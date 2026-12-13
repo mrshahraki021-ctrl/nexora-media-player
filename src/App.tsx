@@ -42,6 +42,7 @@ function App() {
   const [playlistLoading, setPlaylistLoading] = useState(false)
   const [library, setLibrary] = useState(() => readLibrary())
   const [libraryTab, setLibraryTab] = useState<'recent' | 'favorites'>('recent')
+  const [resumePosition, setResumePosition] = useState<number | null>(null)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
 
   useEffect(() => {
@@ -287,13 +288,15 @@ function App() {
     setPlaybackKind(detected === 'unknown' ? 'video' : detected)
     setPlaybackUrl(item.url)
     setLoadVersion((version) => version + 1)
-    if (item.position > 5) {
-      window.setTimeout(() => {
-        if (mediaRef.current && Number.isFinite(mediaRef.current.duration)) {
-          mediaRef.current.currentTime = Math.min(item.position, Math.max(0, mediaRef.current.duration - 2))
-        }
-      }, 700)
-    }
+    setResumePosition(item.position > 5 ? item.position : null)
+  }
+
+  const applyResumePosition = (event: React.SyntheticEvent<HTMLMediaElement>) => {
+    if (resumePosition === null) return
+    const media = event.currentTarget
+    const upperBound = Number.isFinite(media.duration) && media.duration > 2 ? media.duration - 2 : resumePosition
+    media.currentTime = Math.min(resumePosition, upperBound)
+    setResumePosition(null)
   }
 
   const isAudio = playbackKind === 'audio'
@@ -372,6 +375,7 @@ function App() {
                         ref={(element) => { mediaRef.current = element }}
                         className="audio-native"
                         controls
+                        onLoadedMetadata={applyResumePosition}
                         onPlay={() => setStatus('PLAYING')}
                         onPause={() => setStatus('PAUSED')}
                         onEnded={isPlaylist ? playNext : undefined}
@@ -384,6 +388,7 @@ function App() {
                       className="media-element"
                       controls
                       playsInline
+                      onLoadedMetadata={applyResumePosition}
                       onPlay={() => setStatus('PLAYING')}
                       onPause={() => setStatus('PAUSED')}
                       onEnded={isPlaylist ? playNext : undefined}
