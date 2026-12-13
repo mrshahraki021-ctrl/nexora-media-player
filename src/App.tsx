@@ -22,7 +22,7 @@ function App() {
   const [kind, setKind] = useState<SourceKind>('unknown')
   const [error, setError] = useState('')
   const [playing, setPlaying] = useState(false)
-  const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null)
+  const mediaRef = useRef<HTMLMediaElement>(null)
 
   const loadSource = () => {
     const value = url.trim()
@@ -121,7 +121,20 @@ function App() {
               ) : (
                 <>
                   {isAudio ? (
-                    <div className="audio-visual"><div className="audio-orb"><AudioLines size={42} /></div><div className="audio-bars"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div><span>AUDIO SOURCE</span></div>
+                    <div className="audio-visual">
+                      <div className="audio-orb"><AudioLines size={42} /></div>
+                      <div className="audio-bars"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div>
+                      <span>AUDIO SOURCE</span>
+                      <audio
+                        ref={mediaRef as React.RefObject<HTMLAudioElement>}
+                        className="audio-native"
+                        src={activeUrl}
+                        controls
+                        onPlay={() => setPlaying(true)}
+                        onPause={() => setPlaying(false)}
+                        onError={() => setError('مرورگر نتوانست این فایل صوتی را پخش کند. فرمت و دسترسی منبع را بررسی کنید.')}
+                      />
+                    </div>
                   ) : (
                     <video
                       ref={mediaRef as React.RefObject<HTMLVideoElement>}
