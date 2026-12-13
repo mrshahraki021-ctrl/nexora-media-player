@@ -3,9 +3,10 @@ import shaka from 'shaka-player'
 import {
   Activity, AudioLines, ChevronLeft, ChevronRight, CircleHelp, Clapperboard,
   Film, Link2, ListMusic, Maximize2, MonitorPlay, Pause, Play, Radio,
-  Settings2, ShieldCheck, Volume2, Waves, X
+  Settings2, ShieldCheck, Volume2, Waves, X, Bookmark, History, Trash2
 } from 'lucide-react'
 import { parsePlaylist, type PlaylistEntry } from './lib/playlists'
+import { readLibrary, recordHistory, savePosition, toggleFavorite, removeHistory, removeFavorite, type LibraryItem } from './lib/library'
 
 type SourceKind = 'video' | 'audio' | 'hls' | 'dash' | 'playlist' | 'unknown'
 type PlayerStatus = 'IDLE' | 'INITIALIZING' | 'READY' | 'PLAYING' | 'PAUSED' | 'ERROR'
@@ -39,6 +40,8 @@ function App() {
   const [playlistEntries, setPlaylistEntries] = useState<PlaylistEntry[]>([])
   const [selectedIndex, setSelectedIndex] = useState(-1)
   const [playlistLoading, setPlaylistLoading] = useState(false)
+  const [library, setLibrary] = useState(() => readLibrary())
+  const [libraryTab, setLibraryTab] = useState<'recent' | 'favorites'>('recent')
   const mediaRef = useRef<HTMLMediaElement | null>(null)
 
   useEffect(() => {
@@ -143,6 +146,28 @@ function App() {
     }
   }, [playbackUrl, playbackKind, loadVersion])
 
+  useEffect(() => {
+    if (!playbackUrl || playbackKind === 'playlist') return
+    const title = currentEntry?.title || (() => {
+      try { return decodeURIComponent(new URL(playbackUrl).pathname.split('/').filter(Boolean).pop() || '') || 'Media source' }
+      catch { return 'Media source' }
+    })()
+    setLibrary(recordHistory(playbackUrl, title, playbackKind))
+  }, [playbackUrl, playbackKind])
+
+  useEffect(() => {
+    const media = mediaRef.current
+    if (!media || !playbackUrl) return
+    const persist = () => {
+      if (media.currentTime > 0) savePosition(playbackUrl, media.currentTime, media.duration)
+    }
+    media.addEventListener('timeupdate', persist)
+    return () => {
+      persist()
+      media.removeEventListener('timeupdate', persist)
+    }
+  }, [playbackUrl])
+
   const playEntry = (index: number) => {
     const entry = playlistEntries[index]
     if (!entry) return
@@ -234,6 +259,40 @@ function App() {
       else await media.requestFullscreen()
     } catch {
       setError('مرورگر اجازه ورود به حالت تمام‌صفحه را نداد.')
+    }
+  }
+
+  const currentIsFavorite = Boolean(playbackUrl && library.favorites.some((item) => item.url === (() => {
+    try { const parsed = new URL(playbackUrl); parsed.search = ''; parsed.hash = ''; return parsed.href } catch { return playbackUrl }
+  })()))
+
+  const handleToggleFavorite = () => {
+    if (!playbackUrl) return
+    const title = currentEntry?.title || 'Media source'
+    setLibrary(toggleFavorite(playbackUrl, title, playbackKind))
+  }
+
+  const openLibraryItem = (item: LibraryItem) => {
+    if (!item.restorable) {
+      setError('این لینک دارای پارامترهای موقت یا حساس بوده و برای حفظ حریم خصوصی ذخیره نشده است. لینک تازه را دوباره وارد کنید.')
+      return
+    }
+    setUrl(item.url)
+    setError('')
+    const detected = classifySource(item.url)
+    setKind(detected)
+    setActiveUrl(item.url)
+    setPlaylistEntries([])
+    setSelectedIndex(-1)
+    setPlaybackKind(detected === 'unknown' ? 'video' : detected)
+    setPlaybackUrl(item.url)
+    setLoadVersion((version) => version + 1)
+    if (item.position > 5) {
+      window.setTimeout(() => {
+        if (mediaRef.current && Number.isFinite(mediaRef.current.duration)) {
+          mediaRef.current.currentTime = Math.min(item.position, Math.max(0, mediaRef.current.duration - 2))
+        }
+      }, 700)
     }
   }
 
@@ -357,6 +416,7 @@ function App() {
             </div>
             <div className="control-right">
               {isPlaylist && <><button className="icon-button" aria-label="Previous track" onClick={playPrevious} disabled={selectedIndex < 0}><ChevronLeft size={18} /></button><button className="icon-button" aria-label="Next track" onClick={playNext} disabled={selectedIndex < 0 || selectedIndex >= playlistEntries.length - 1}><ChevronRight size={18} /></button></>}
+              <button className={`icon-button favorite-button ${currentIsFavorite ? 'is-favorite' : ''}`} aria-label={currentIsFavorite ? 'Remove from favorites' : 'Add to favorites'} onClick={handleToggleFavorite} disabled={!playbackUrl}><Bookmark size={17} fill={currentIsFavorite ? 'currentColor' : 'none'} /></button>
               <span className="control-quality"><Activity size={14} /> {status}</span>
               <button className="icon-button" aria-label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}><Volume2 size={18} /></button>
               <button className="icon-button" aria-label="Fullscreen" onClick={toggleFullscreen}><Maximize2 size={17} /></button>
@@ -386,6 +446,30 @@ function App() {
             )}
           </section>
         )}
+
+        <section className="library-panel">
+          <div className="library-heading">
+            <div><div className="playlist-title"><History size={17} /> YOUR LIBRARY</div><p>Recent playback and saved favorites stay on this device.</p></div>
+            <div className="library-tabs">
+              <button className={libraryTab === 'recent' ? 'selected' : ''} onClick={() => setLibraryTab('recent')}>Recent</button>
+              <button className={libraryTab === 'favorites' ? 'selected' : ''} onClick={() => setLibraryTab('favorites')}>Favorites</button>
+            </div>
+          </div>
+          {(() => {
+            const items = libraryTab === 'recent' ? library.history : library.favorites
+            return items.length ? <div className="library-list">{items.map((item) => (
+              <div className="library-item" key={item.id}>
+                <button className="library-open" onClick={() => openLibraryItem(item)} disabled={!item.restorable}>
+                  <span className="library-item-icon">{libraryTab === 'recent' ? <History size={15} /> : <Bookmark size={15} />}</span>
+                  <span className="library-item-copy"><strong>{item.title}</strong><small>{item.restorable ? new URL(item.url).hostname : 'Fresh link required'} · {new Date(item.updatedAt).toLocaleDateString()}</small></span>
+                  {item.position > 5 && <span className="resume-label">RESUME</span>}
+                </button>
+                <button className="icon-button library-remove" aria-label="Remove item" onClick={() => setLibrary(libraryTab === 'recent' ? removeHistory(item.id) : removeFavorite(item.id))}><Trash2 size={15} /></button>
+              </div>
+            ))}</div> : <div className="library-empty">{libraryTab === 'recent' ? 'Your playback history will appear here.' : 'Save a source with the bookmark button to find it here.'}</div>
+          })()}
+          <p className="library-note">Privacy: URLs with query parameters are stored without those parameters and require a fresh link to play again.</p>
+        </section>
 
         <div className="bottom-grid">
           <div className="info-card"><div className="info-icon"><Clapperboard size={18} /></div><div><strong>One unified player</strong><p>Audio, video, and live media in one workspace.</p></div></div>
