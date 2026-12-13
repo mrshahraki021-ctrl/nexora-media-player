@@ -87,3 +87,5 @@ footer{max-width:970px;margin:38px auto 0;padding:17px 0 23px;border-top:1px sol
 footer span{display:flex;align-items:center;gap:7px}
 footer span:nth-child(2){color:#77718f}
 @media(max-width:650px){.app-shell{padding:0 17px}.topbar{height:68px}.topbar-center{font-size:7px;letter-spacing:1px}.hero{padding:54px 0 32px}.hero h1{letter-spacing:-2px}.hero-copy{font-size:12px}.input-panel{padding:17px 14px 14px}.url-entry{height:auto;min-height:49px;flex-wrap:wrap;padding:7px}.url-entry input{font-size:10px}.load-button{height:35px;padding:0 11px;font-size:9px}.format-row{align-items:flex-start;flex-direction:column;gap:9px}.format-tags{gap:5px}.player-panel{padding:10px}.player-screen{height:245px}.bottom-grid{grid-template-columns:1fr;gap:8px}.info-card{padding:12px}.info-card p{font-size:9px}footer{font-size:7px;letter-spacing:.5px;gap:8px}footer span:nth-child(2){display:none}}
+
+.audio-native{width:min(310px,78vw);height:34px;margin-top:3px;filter:invert(.88) hue-rotate(215deg) saturate(.7)}
