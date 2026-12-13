@@ -14,6 +14,8 @@ NEXORA is a premium, link-first web media player for direct audio/video URLs, ad
 - Local persistence: browser localStorage for recent history, favorites, and playback position
 - Adaptive playback controls: Shaka variant/quality selection and subtitle track selection
 - Playback diagnostics: player state, stream type, resolution, duration, buffer, network and readiness state
+- Playback speed controls, keyboard shortcuts, and Picture-in-Picture where supported
+- External WebVTT subtitles for native playback and Shaka-managed adaptive streams
 - Dynamic Shaka loading to reduce the initial application bundle
 
 ## Current playback support
