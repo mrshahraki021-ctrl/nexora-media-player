@@ -26,6 +26,43 @@ type PlayerController = {
   addTextTrackAsync?: (uri: string, language: string, kind: string, mimeType: string, codec?: string, label?: string) => Promise<TextTrack>
 }
 
+const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024
+
+async function readResponseTextLimited(response: Response): Promise<string> {
+  const declaredLength = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_PLAYLIST_BYTES) {
+    throw new Error('Playlist is too large. The maximum supported size is 2 MB.')
+  }
+
+  if (!response.body) {
+    const text = await response.text()
+    if (new TextEncoder().encode(text).byteLength > MAX_PLAYLIST_BYTES) {
+      throw new Error('Playlist is too large. The maximum supported size is 2 MB.')
+    }
+    return text
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let bytesRead = 0
+  let text = ''
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      bytesRead += chunk.value.byteLength
+      if (bytesRead > MAX_PLAYLIST_BYTES) {
+        await reader.cancel()
+        throw new Error('Playlist is too large. The maximum supported size is 2 MB.')
+      }
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+    return text + decoder.decode()
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 function classifySource(value: string): SourceKind {
   let pathname = ''
   try {
@@ -86,7 +123,7 @@ function App() {
           headers: { Accept: 'audio/x-mpegurl, audio/mpegurl, application/vnd.apple.mpegurl, application/xspf+xml, audio/x-scpls, text/plain, application/xml, */*' },
         })
         if (!response.ok) throw new Error(`The server returned HTTP ${response.status}.`)
-        const text = await response.text()
+        const text = await readResponseTextLimited(response)
         const entries = parsePlaylist(text, activeUrl)
         if (!entries.length) throw new Error('No playable HTTP or HTTPS media entries were found in this playlist.')
         if (controller.signal.aborted) return
@@ -256,7 +293,7 @@ function App() {
 
     try {
       const parsed = new URL(value)
-      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('protocol')
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('protocol')
     } catch {
       setError('لینک معتبر نیست. آدرس باید با http:// یا https:// شروع شود.')
       return
