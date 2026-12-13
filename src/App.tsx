@@ -315,7 +315,7 @@ function App() {
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(target.tagName) || target.isContentEditable)) return
       if (!playbackUrl) return
       if (event.code === 'Space') {
         event.preventDefault()
@@ -328,7 +328,7 @@ function App() {
         toggleMute()
       } else if (event.key.toLowerCase() === 'f') {
         void toggleFullscreen()
-      } else if (event.key.toLowerCase() === 'p') {
+      } else if (event.key.toLowerCase() === 'p' && playbackKind !== 'audio') {
         void togglePictureInPicture()
       }
     }
@@ -466,6 +466,10 @@ function App() {
       setError('افزودن زیرنویس انجام نشد. دسترسی CORS و معتبر بودن فایل WebVTT را بررسی کنید.')
     }
   }
+
+  useEffect(() => {
+    if (mediaRef.current) mediaRef.current.playbackRate = Number(playbackRate)
+  }, [playbackUrl, playbackRate])
 
   const isAudio = playbackKind === 'audio'
   const isPlaylist = kind === 'playlist'
@@ -670,6 +674,9 @@ function App() {
                 <div><small>BUFFERED</small><strong>{mediaRef.current?.buffered.length ? `${Math.round(mediaRef.current.buffered.end(mediaRef.current.buffered.length - 1) - (mediaRef.current.currentTime || 0))} sec ahead` : 'No buffer data'}</strong></div>
                 <div><small>NETWORK</small><strong>{['Empty', 'Idle', 'Loading', 'No source'][mediaRef.current?.networkState ?? 0]}</strong></div>
                 <div><small>READY STATE</small><strong>{['Nothing', 'Metadata', 'Current data', 'Future data', 'Enough data'][mediaRef.current?.readyState ?? 0]}</strong></div>
+                <div><small>ACTIVE CODEC</small><strong>{variantTracks.find((track) => track.active)?.codecs || 'Not reported'}</strong></div>
+                <div><small>STREAM BANDWIDTH</small><strong>{variantTracks.find((track) => track.active)?.bandwidth ? `${Math.round((variantTracks.find((track) => track.active)?.bandwidth || 0) / 1000)} kbps` : 'Not reported'}</strong></div>
+                <div><small>SUBTITLE TRACKS</small><strong>{textTracks.length + nativeTextTracks.length}</strong></div>
                 <div className="diagnostics-source"><small>MEDIA SOURCE</small><strong>{playbackUrl}</strong></div>
                 <button className="diagnostics-refresh" onClick={refreshDiagnostics}><RefreshCw size={13} /> Refresh report · {diagnosticsVersion}</button>
               </div>
