@@ -560,7 +560,7 @@ function App() {
                 <div><small>ENGINE</small><strong>{isManifest ? 'Shaka Player' : 'Browser Native'}</strong></div>
                 <div><small>STREAM TYPE</small><strong>{mediaLabel}</strong></div>
                 <div><small>PLAYER STATE</small><strong>{status}</strong></div>
-                <div><small>RESOLUTION</small><strong>{mediaRef.current?.videoWidth ? `${mediaRef.current.videoWidth} × ${mediaRef.current.videoHeight}` : 'Not reported'}</strong></div>
+                <div><small>RESOLUTION</small><strong>{(mediaRef.current as HTMLVideoElement | null)?.videoWidth ? `${(mediaRef.current as HTMLVideoElement).videoWidth} × ${(mediaRef.current as HTMLVideoElement).videoHeight}` : 'Not reported'}</strong></div>
                 <div><small>DURATION</small><strong>{mediaRef.current && Number.isFinite(mediaRef.current.duration) ? new Date(mediaRef.current.duration * 1000).toISOString().slice(11, 19) : 'Live / unknown'}</strong></div>
                 <div><small>BUFFERED</small><strong>{mediaRef.current?.buffered.length ? `${Math.round(mediaRef.current.buffered.end(mediaRef.current.buffered.length - 1) - (mediaRef.current.currentTime || 0))} sec ahead` : 'No buffer data'}</strong></div>
                 <div><small>NETWORK</small><strong>{['Empty', 'Idle', 'Loading', 'No source'][mediaRef.current?.networkState ?? 0]}</strong></div>
