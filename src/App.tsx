@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import shaka from 'shaka-player'
 import {
-  Activity, AudioLines, CircleHelp, Clapperboard, Film, Link2,
-  ListMusic, Maximize2, MonitorPlay, Pause, Play, Radio,
+  Activity, AudioLines, ChevronLeft, ChevronRight, CircleHelp, Clapperboard,
+  Film, Link2, ListMusic, Maximize2, MonitorPlay, Pause, Play, Radio,
   Settings2, ShieldCheck, Volume2, Waves, X
 } from 'lucide-react'
+import { parsePlaylist, type PlaylistEntry } from './lib/playlists'
 
 type SourceKind = 'video' | 'audio' | 'hls' | 'dash' | 'playlist' | 'unknown'
 type PlayerStatus = 'IDLE' | 'INITIALIZING' | 'READY' | 'PLAYING' | 'PAUSED' | 'ERROR'
@@ -28,22 +29,70 @@ function classifySource(value: string): SourceKind {
 function App() {
   const [url, setUrl] = useState('')
   const [activeUrl, setActiveUrl] = useState('')
+  const [playbackUrl, setPlaybackUrl] = useState('')
   const [kind, setKind] = useState<SourceKind>('unknown')
+  const [playbackKind, setPlaybackKind] = useState<SourceKind>('unknown')
   const [error, setError] = useState('')
   const [status, setStatus] = useState<PlayerStatus>('IDLE')
   const [muted, setMuted] = useState(false)
   const [loadVersion, setLoadVersion] = useState(0)
+  const [playlistEntries, setPlaylistEntries] = useState<PlaylistEntry[]>([])
+  const [selectedIndex, setSelectedIndex] = useState(-1)
+  const [playlistLoading, setPlaylistLoading] = useState(false)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
 
   useEffect(() => {
+    if (!activeUrl || kind !== 'playlist') return
+
+    const controller = new AbortController()
+    const loadPlaylist = async () => {
+      setPlaylistLoading(true)
+      setError('')
+      setStatus('INITIALIZING')
+      try {
+        const response = await fetch(activeUrl, {
+          method: 'GET',
+          mode: 'cors',
+          credentials: 'omit',
+          signal: controller.signal,
+          headers: { Accept: 'audio/x-mpegurl, audio/mpegurl, application/vnd.apple.mpegurl, application/xspf+xml, audio/x-scpls, text/plain, application/xml, */*' },
+        })
+        if (!response.ok) throw new Error(`The server returned HTTP ${response.status}.`)
+        const text = await response.text()
+        const entries = parsePlaylist(text, activeUrl)
+        if (!entries.length) throw new Error('No playable HTTP or HTTPS media entries were found in this playlist.')
+        if (controller.signal.aborted) return
+        setPlaylistEntries(entries)
+        setSelectedIndex(0)
+        const first = entries[0]
+        const detected = classifySource(first.url)
+        const nextKind = detected === 'audio' || detected === 'hls' || detected === 'dash' ? detected : 'video'
+        setPlaybackKind(nextKind)
+        setPlaybackUrl(first.url)
+        setStatus('INITIALIZING')
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        const message = reason instanceof Error ? reason.message : 'Unknown playlist error'
+        setStatus('ERROR')
+        setError(`Playlist could not be loaded: ${message} Check that the playlist URL is public and allows browser CORS access.`)
+      } finally {
+        if (!controller.signal.aborted) setPlaylistLoading(false)
+      }
+    }
+
+    void loadPlaylist()
+    return () => controller.abort()
+  }, [activeUrl, kind])
+
+  useEffect(() => {
     const media = mediaRef.current
-    if (!activeUrl || !media) return
+    if (!playbackUrl || !media || playbackKind === 'playlist') return
 
     let cancelled = false
     setError('')
     setStatus('INITIALIZING')
 
-    if (kind === 'hls' || kind === 'dash') {
+    if (playbackKind === 'hls' || playbackKind === 'dash') {
       const video = media as HTMLVideoElement
       shaka.polyfill.installAll()
       if (!shaka.Player.isBrowserSupported()) {
@@ -52,24 +101,20 @@ function App() {
         return
       }
       const player = new shaka.Player()
-
       const onPlayerError = (event: Event) => {
-        const detail = (event as Event & { detail?: { code?: number; message?: string } }).detail
+        const detail = (event as Event & { detail?: { code?: number } }).detail
         if (cancelled) return
         setStatus('ERROR')
-        setError(
-          detail?.code
-            ? `پخش استریم با خطای موتور Shaka مواجه شد (کد ${detail.code}). دسترسی CORS و آدرس Manifest را بررسی کنید.`
-            : 'پخش استریم ناموفق بود. آدرس و دسترسی منبع را بررسی کنید.',
-        )
+        setError(detail?.code
+          ? `پخش استریم با خطای موتور Shaka مواجه شد (کد ${detail.code}). دسترسی CORS و آدرس Manifest را بررسی کنید.`
+          : 'پخش استریم ناموفق بود. آدرس و دسترسی منبع را بررسی کنید.')
       }
 
       player.addEventListener('error', onPlayerError)
-
       const initialize = async () => {
         try {
           await player.attach(video)
-          await player.load(activeUrl)
+          await player.load(playbackUrl)
           if (!cancelled) setStatus('READY')
         } catch (reason) {
           if (cancelled) return
@@ -80,7 +125,6 @@ function App() {
       }
 
       void initialize()
-
       return () => {
         cancelled = true
         player.removeEventListener('error', onPlayerError)
@@ -88,17 +132,45 @@ function App() {
       }
     }
 
-    media.src = activeUrl
+    media.src = playbackUrl
     media.load()
     setStatus('READY')
-
     return () => {
       cancelled = true
       media.pause()
       media.removeAttribute('src')
       media.load()
     }
-  }, [activeUrl, kind, loadVersion])
+  }, [playbackUrl, playbackKind, loadVersion])
+
+  const playEntry = (index: number) => {
+    const entry = playlistEntries[index]
+    if (!entry) return
+    const detected = classifySource(entry.url)
+    if (detected === 'playlist') {
+      setError('Nested playlists are not supported yet. Open the nested playlist URL separately.')
+      return
+    }
+    const nextKind = detected === 'audio' || detected === 'hls' || detected === 'dash' ? detected : 'video'
+    setSelectedIndex(index)
+    setPlaybackKind(nextKind)
+    setPlaybackUrl(entry.url)
+    setError('')
+    setStatus('INITIALIZING')
+  }
+
+  const playNext = () => {
+    if (selectedIndex >= 0 && selectedIndex < playlistEntries.length - 1) {
+      playEntry(selectedIndex + 1)
+    } else if (kind === 'playlist') {
+      setStatus('PAUSED')
+    }
+  }
+
+  const playPrevious = () => {
+    if (selectedIndex > 0) playEntry(selectedIndex - 1)
+    else if (mediaRef.current) mediaRef.current.currentTime = 0
+  }
 
   const loadSource = () => {
     const value = url.trim()
@@ -115,17 +187,27 @@ function App() {
       return
     }
 
+    const detected = classifySource(value)
     setError('')
     setStatus('INITIALIZING')
-    setKind(classifySource(value))
+    setKind(detected)
     setActiveUrl(value)
+    setPlaylistEntries([])
+    setSelectedIndex(-1)
+    if (detected !== 'playlist') {
+      const nextKind = detected === 'unknown' ? 'video' : detected
+      setPlaybackKind(nextKind)
+      setPlaybackUrl(value)
+    } else {
+      setPlaybackKind('unknown')
+      setPlaybackUrl('')
+    }
     setLoadVersion((version) => version + 1)
   }
 
   const togglePlayback = async () => {
     const media = mediaRef.current
-    if (!media || kind === 'playlist') return
-
+    if (!media) return
     if (media.paused) {
       try {
         await media.play()
@@ -155,10 +237,11 @@ function App() {
     }
   }
 
-  const isAudio = kind === 'audio'
+  const isAudio = playbackKind === 'audio'
   const isPlaylist = kind === 'playlist'
-  const isManifest = kind === 'hls' || kind === 'dash'
-  const mediaLabel = kind === 'hls' ? 'HLS STREAM' : kind === 'dash' ? 'MPEG-DASH' : kind.toUpperCase()
+  const isManifest = playbackKind === 'hls' || playbackKind === 'dash'
+  const mediaLabel = playbackKind === 'hls' ? 'HLS STREAM' : playbackKind === 'dash' ? 'MPEG-DASH' : playbackKind.toUpperCase()
+  const currentEntry = selectedIndex >= 0 ? playlistEntries[selectedIndex] : undefined
 
   return (
     <main className="app-shell">
@@ -183,7 +266,7 @@ function App() {
         <div className="input-panel">
           <div className="panel-heading">
             <div className="panel-icon"><Link2 size={18} /></div>
-            <div><h2>Source input</h2><p>Paste a direct media or stream URL</p></div>
+            <div><h2>Source input</h2><p>Paste a direct media, stream, or playlist URL</p></div>
             <span className="secure-label"><ShieldCheck size={13} /> PRIVATE</span>
           </div>
           <div className="url-entry">
@@ -202,7 +285,7 @@ function App() {
           {error && <p className="error-message">{error}</p>}
           <div className="format-row">
             <span>SUPPORTED INPUT TYPES</span>
-            <div className="format-tags"><span>DIRECT URL</span><span>HLS / M3U8</span><span>MPEG-DASH</span><span>PLAYLISTS</span><span>LIVE</span></div>
+            <div className="format-tags"><span>DIRECT URL</span><span>HLS / M3U8</span><span>MPEG-DASH</span><span>M3U / PLS / XSPF</span><span>LIVE</span></div>
           </div>
         </div>
 
@@ -213,11 +296,11 @@ function App() {
           </div>
           <div className={`player-screen ${isAudio ? 'audio-screen' : ''}`}>
             {activeUrl ? (
-              isPlaylist ? (
+              isPlaylist && !playbackUrl ? (
                 <div className="empty-state">
                   <ListMusic size={42} />
-                  <h3>Playlist source detected</h3>
-                  <p>M3U, PLS and XSPF parsing will be added in the playlist module.</p>
+                  <h3>{playlistLoading ? 'Reading playlist…' : 'Playlist source detected'}</h3>
+                  <p>{playlistLoading ? 'Fetching entries and preparing the queue.' : 'The playlist is ready when its entries have been loaded.'}</p>
                 </div>
               ) : (
                 <>
@@ -225,13 +308,14 @@ function App() {
                     <div className="audio-visual">
                       <div className="audio-orb"><AudioLines size={42} /></div>
                       <div className="audio-bars"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div>
-                      <span>AUDIO SOURCE</span>
+                      <span>{currentEntry?.title || 'AUDIO SOURCE'}</span>
                       <audio
                         ref={(element) => { mediaRef.current = element }}
                         className="audio-native"
                         controls
                         onPlay={() => setStatus('PLAYING')}
                         onPause={() => setStatus('PAUSED')}
+                        onEnded={isPlaylist ? playNext : undefined}
                         onError={() => { setStatus('ERROR'); setError('مرورگر نتوانست فایل صوتی را پخش کند. فرمت و دسترسی منبع را بررسی کنید.') }}
                       />
                     </div>
@@ -243,6 +327,7 @@ function App() {
                       playsInline
                       onPlay={() => setStatus('PLAYING')}
                       onPause={() => setStatus('PAUSED')}
+                      onEnded={isPlaylist ? playNext : undefined}
                       onError={() => {
                         if (!isManifest) {
                           setStatus('ERROR')
@@ -265,18 +350,42 @@ function App() {
           </div>
           <div className="player-controls">
             <div className="control-left">
-              <button className="play-control" onClick={togglePlayback} disabled={!activeUrl || isPlaylist}>
+              <button className="play-control" onClick={togglePlayback} disabled={!playbackUrl}>
                 <span>{status === 'PLAYING' ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</span>
               </button>
-              <div><strong>{activeUrl ? (isAudio ? 'Audio source' : 'Media source') : 'Nothing playing'}</strong><small>{activeUrl ? mediaLabel : 'Awaiting source'}</small></div>
+              <div><strong>{currentEntry?.title || (activeUrl ? (isAudio ? 'Audio source' : 'Media source') : 'Nothing playing')}</strong><small>{activeUrl ? mediaLabel : 'Awaiting source'}</small></div>
             </div>
             <div className="control-right">
+              {isPlaylist && <><button className="icon-button" aria-label="Previous track" onClick={playPrevious} disabled={selectedIndex < 0}><ChevronLeft size={18} /></button><button className="icon-button" aria-label="Next track" onClick={playNext} disabled={selectedIndex < 0 || selectedIndex >= playlistEntries.length - 1}><ChevronRight size={18} /></button></>}
               <span className="control-quality"><Activity size={14} /> {status}</span>
               <button className="icon-button" aria-label={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}><Volume2 size={18} /></button>
               <button className="icon-button" aria-label="Fullscreen" onClick={toggleFullscreen}><Maximize2 size={17} /></button>
             </div>
           </div>
         </div>
+
+        {isPlaylist && (
+          <section className="playlist-panel">
+            <div className="playlist-heading">
+              <div><div className="playlist-title"><ListMusic size={17} /> PLAYBACK QUEUE</div><p>{playlistEntries.length} {playlistEntries.length === 1 ? 'item' : 'items'} · {currentEntry ? `Now playing: ${currentEntry.title}` : 'Waiting for playlist'}</p></div>
+              <span className="playlist-count">{playlistEntries.length.toString().padStart(2, '0')} TRACKS</span>
+            </div>
+            {playlistEntries.length > 0 ? (
+              <div className="playlist-list">
+                {playlistEntries.map((entry, index) => (
+                  <button key={`${entry.url}-${index}`} className={`playlist-item ${selectedIndex === index ? 'active' : ''}`} onClick={() => playEntry(index)}>
+                    <span className="track-index">{selectedIndex === index ? <Waves size={15} /> : (index + 1).toString().padStart(2, '0')}</span>
+                    <span className="track-copy"><strong>{entry.title}</strong><small>{entry.creator ? `${entry.creator} · ` : ''}{new URL(entry.url).hostname}</small></span>
+                    <span className="track-duration">{entry.duration !== undefined ? (entry.duration >= 3600 ? new Date(entry.duration * 1000).toISOString().slice(11, 19) : new Date(entry.duration * 1000).toISOString().slice(14, 19)) : '—'}</span>
+                    <Play size={14} className="track-play" />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="playlist-empty">{playlistLoading ? 'Loading playlist entries…' : 'No playlist entries to display.'}</div>
+            )}
+          </section>
+        )}
 
         <div className="bottom-grid">
           <div className="info-card"><div className="info-icon"><Clapperboard size={18} /></div><div><strong>One unified player</strong><p>Audio, video, and live media in one workspace.</p></div></div>
