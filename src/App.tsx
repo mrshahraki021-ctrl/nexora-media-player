@@ -23,6 +23,7 @@ type PlayerController = {
   selectVariantTrack: (track: VariantTrack, clearBuffer?: boolean) => void
   selectTextTrack: (track: TextTrack) => void
   setTextTrackVisibility: (visible: boolean) => void
+  addTextTrackAsync?: (uri: string, language: string, kind: string, mimeType: string, codec?: string, label?: string) => Promise<TextTrack>
 }
 
 function classifySource(value: string): SourceKind {
@@ -63,6 +64,8 @@ function App() {
   const [selectedTextTrack, setSelectedTextTrack] = useState('off')
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [diagnosticsVersion, setDiagnosticsVersion] = useState(0)
+  const [playbackRate, setPlaybackRate] = useState('1')
+  const [subtitleUrl, setSubtitleUrl] = useState('')
   const playerRef = useRef<PlayerController | null>(null)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
 
@@ -309,6 +312,30 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return
+      if (!playbackUrl) return
+      if (event.code === 'Space') {
+        event.preventDefault()
+        void togglePlayback()
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (!mediaRef.current || !Number.isFinite(mediaRef.current.duration)) return
+        event.preventDefault()
+        mediaRef.current.currentTime = Math.max(0, Math.min(mediaRef.current.duration, mediaRef.current.currentTime + (event.key === 'ArrowRight' ? 10 : -10)))
+      } else if (event.key.toLowerCase() === 'm') {
+        toggleMute()
+      } else if (event.key.toLowerCase() === 'f') {
+        void toggleFullscreen()
+      } else if (event.key.toLowerCase() === 'p') {
+        void togglePictureInPicture()
+      }
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [playbackUrl, muted, status])
+
   const currentIsFavorite = Boolean(playbackUrl && library.favorites.some((item) => item.url === (() => {
     try { const parsed = new URL(playbackUrl); parsed.search = ''; parsed.hash = ''; return parsed.href } catch { return playbackUrl }
   })()))
@@ -375,6 +402,69 @@ function App() {
     const upperBound = Number.isFinite(media.duration) && media.duration > 2 ? media.duration - 2 : resumePosition
     media.currentTime = Math.min(resumePosition, upperBound)
     setResumePosition(null)
+  }
+
+  const changePlaybackRate = (value: string) => {
+    setPlaybackRate(value)
+    if (mediaRef.current) mediaRef.current.playbackRate = Number(value)
+  }
+
+  const togglePictureInPicture = async () => {
+    const video = mediaRef.current as HTMLVideoElement | null
+    if (!video || !('pictureInPictureEnabled' in document) || !document.pictureInPictureEnabled || !('requestPictureInPicture' in video)) {
+      setError('Picture-in-Picture در این مرورگر یا برای این منبع در دسترس نیست.')
+      return
+    }
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture()
+      else await video.requestPictureInPicture()
+    } catch {
+      setError('ورود به حالت Picture-in-Picture ناموفق بود.')
+    }
+  }
+
+  const addExternalSubtitle = async () => {
+    const value = subtitleUrl.trim()
+    if (!value) return
+    let parsed: URL
+    try {
+      parsed = new URL(value)
+      if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.pathname.toLowerCase().endsWith('.vtt')) throw new Error('invalid')
+    } catch {
+      setError('زیرنویس خارجی باید یک لینک معتبر HTTP/HTTPS با فرمت WebVTT (.vtt) باشد.')
+      return
+    }
+
+    try {
+      if (isManifest && playerRef.current?.addTextTrackAsync) {
+        const track = await playerRef.current.addTextTrackAsync(parsed.href, 'en', 'subtitle', 'text/vtt', undefined, 'External subtitle')
+        const player = playerRef.current
+        if (player) {
+          player.selectTextTrack(track)
+          player.setTextTrackVisibility(true)
+          setTextTracks(player.getTextTracks())
+          setSelectedTextTrack(String(track.id))
+        }
+      } else {
+        const media = mediaRef.current
+        if (!media || isManifest) throw new Error('subtitle engine unavailable')
+        const element = document.createElement('track')
+        element.kind = 'subtitles'
+        element.label = 'External subtitle'
+        element.srclang = 'en'
+        element.src = parsed.href
+        element.default = true
+        media.appendChild(element)
+        const index = media.textTracks.length - 1
+        if (media.textTracks[index]) media.textTracks[index].mode = 'showing'
+        setNativeTextTracks((tracks) => [...tracks, { index, label: 'External subtitle', language: 'en' }])
+        setSelectedTextTrack(String(index))
+      }
+      setSubtitleUrl('')
+      setError('')
+    } catch {
+      setError('افزودن زیرنویس انجام نشد. دسترسی CORS و معتبر بودن فایل WebVTT را بررسی کنید.')
+    }
   }
 
   const isAudio = playbackKind === 'audio'
@@ -540,6 +630,16 @@ function App() {
             </div>
             <div className="track-controls">
               <label className="track-select">
+                <span><Gauge size={14} /> PLAYBACK SPEED</span>
+                <select value={playbackRate} onChange={(event) => changePlaybackRate(event.target.value)}>
+                  {['0.5', '0.75', '1', '1.25', '1.5', '1.75', '2'].map((rate) => <option key={rate} value={rate}>{rate === '1' ? 'Normal (1×)' : `${rate}×`}</option>)}
+                </select>
+              </label>
+              <div className="track-select">
+                <span><MonitorPlay size={14} /> PICTURE-IN-PICTURE</span>
+                <button className="pip-button" onClick={() => void togglePictureInPicture()} disabled={isAudio || !playbackUrl}>Open floating video</button>
+              </div>
+              <label className="track-select">
                 <span><AudioWaveform size={14} /> AUDIO / QUALITY</span>
                 <select value={String(variantTracks.find((track) => track.active)?.id ?? '')} onChange={(event) => selectAudioTrack(Number(event.target.value))} disabled={!variantTracks.length}>
                   {!variantTracks.length && <option value="">Native / unavailable</option>}
@@ -554,6 +654,11 @@ function App() {
                   {nativeTextTracks.map((track) => <option key={track.index} value={String(track.index)}>{[track.label, track.language].filter(Boolean).join(' · ')}</option>)}
                 </select>
               </label>
+            </div>
+            <div className="external-subtitle">
+              <label htmlFor="subtitle-url"><Captions size={14} /> ADD EXTERNAL WEBVTT SUBTITLE</label>
+              <div><input id="subtitle-url" value={subtitleUrl} onChange={(event) => setSubtitleUrl(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void addExternalSubtitle()} placeholder="https://example.com/subtitles.vtt" /><button onClick={() => void addExternalSubtitle()} disabled={!subtitleUrl.trim()}>Add subtitle</button></div>
+              <small>WebVTT (.vtt) only. Remote subtitle hosts must allow browser CORS access.</small>
             </div>
             {diagnosticsOpen && (
               <div className="diagnostics-grid">
