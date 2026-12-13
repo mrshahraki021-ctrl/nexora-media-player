@@ -111,3 +111,25 @@ footer span:nth-child(2){color:#77718f}
 .playlist-empty{padding:24px 8px;color:#777b89;font-size:10px;text-align:center}
 .icon-button:disabled{opacity:.3;cursor:not-allowed}
 @media(max-width:650px){.playlist-panel{padding:14px}.playlist-item{gap:9px;padding:10px 8px}.track-copy strong{font-size:9px}.track-duration{font-size:8px}}
+
+
+.library-panel{margin-top:13px;padding:19px;border:1px solid rgba(255,255,255,.085);border-radius:14px;background:linear-gradient(135deg,rgba(20,21,29,.92),rgba(12,13,18,.96))}
+.library-heading{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:0 2px 14px;border-bottom:1px solid rgba(255,255,255,.07)}
+.library-heading p{margin:6px 0 0;color:#777b89;font-size:9px}
+.library-tabs{display:flex;gap:5px;padding:3px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(0,0,0,.2)}
+.library-tabs button{border:0;border-radius:6px;padding:7px 10px;background:transparent;color:#818596;font-size:9px}
+.library-tabs button.selected{background:rgba(151,131,255,.16);color:#c8bcff}
+.library-list{display:flex;flex-direction:column;gap:5px;padding-top:10px}
+.library-item{display:flex;align-items:center;gap:8px;padding:4px 5px 4px 9px;border:1px solid rgba(255,255,255,.035);border-radius:8px;background:rgba(255,255,255,.018)}
+.library-open{min-width:0;flex:1;display:flex;align-items:center;gap:11px;padding:7px 0;border:0;background:transparent;color:#dedde7;text-align:left}
+.library-open:disabled{opacity:.55;cursor:not-allowed}
+.library-item-icon{display:grid;place-items:center;width:25px;height:25px;flex-shrink:0;border-radius:7px;background:rgba(151,131,255,.1);color:#b9a9ff}
+.library-item-copy{min-width:0;flex:1}
+.library-item-copy strong{display:block;overflow:hidden;font-size:10px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.library-item-copy small{display:block;overflow:hidden;margin-top:4px;color:#727685;font-size:8px;text-overflow:ellipsis;white-space:nowrap}
+.resume-label{color:#91c9a9;font-size:8px;letter-spacing:1px}
+.library-remove{width:30px;height:30px;flex-shrink:0}
+.library-empty{padding:23px 8px;color:#777b89;font-size:10px;text-align:center}
+.library-note{margin:12px 2px 0;color:#646978;font-size:8px;line-height:1.6}
+.favorite-button.is-favorite{color:#c0adff}
+@media(max-width:650px){.library-panel{padding:14px}.library-heading{align-items:flex-start;flex-direction:column}.library-tabs{align-self:flex-end}.library-item-copy strong{font-size:9px}}
