@@ -44,6 +44,7 @@ function App() {
 
     if (kind === 'hls' || kind === 'dash') {
       const video = media as HTMLVideoElement
+      shaka.polyfill.installAll()
       const player = new shaka.Player()
 
       const onPlayerError = (event: Event) => {
@@ -61,7 +62,6 @@ function App() {
 
       const initialize = async () => {
         try {
-          shaka.polyfill.installAll()
           if (!shaka.Player.isBrowserSupported()) {
             throw new Error('این مرورگر از موتور پخش Shaka پشتیبانی نمی‌کند.')
           }
