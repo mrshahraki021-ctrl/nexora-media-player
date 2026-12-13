@@ -32,6 +32,7 @@ function App() {
   const [error, setError] = useState('')
   const [status, setStatus] = useState<PlayerStatus>('IDLE')
   const [muted, setMuted] = useState(false)
+  const [loadVersion, setLoadVersion] = useState(0)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
 
   useEffect(() => {
@@ -45,6 +46,11 @@ function App() {
     if (kind === 'hls' || kind === 'dash') {
       const video = media as HTMLVideoElement
       shaka.polyfill.installAll()
+      if (!shaka.Player.isBrowserSupported()) {
+        setStatus('ERROR')
+        setError('این مرورگر از قابلیت‌های لازم برای پخش تطبیقی پشتیبانی نمی‌کند.')
+        return
+      }
       const player = new shaka.Player()
 
       const onPlayerError = (event: Event) => {
@@ -62,9 +68,6 @@ function App() {
 
       const initialize = async () => {
         try {
-          if (!shaka.Player.isBrowserSupported()) {
-            throw new Error('این مرورگر از موتور پخش Shaka پشتیبانی نمی‌کند.')
-          }
           await player.attach(video)
           await player.load(activeUrl)
           if (!cancelled) setStatus('READY')
@@ -95,7 +98,7 @@ function App() {
       media.removeAttribute('src')
       media.load()
     }
-  }, [activeUrl, kind])
+  }, [activeUrl, kind, loadVersion])
 
   const loadSource = () => {
     const value = url.trim()
@@ -116,6 +119,7 @@ function App() {
     setStatus('INITIALIZING')
     setKind(classifySource(value))
     setActiveUrl(value)
+    setLoadVersion((version) => version + 1)
   }
 
   const togglePlayback = async () => {
