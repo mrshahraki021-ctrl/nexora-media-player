@@ -2,13 +2,14 @@
 
 **One Player. Every Stream.**
 
-NEXORA is a premium, link-first web media player for direct audio/video URLs and supported adaptive streams.
+NEXORA is a premium, link-first web media player for direct audio/video URLs, adaptive streams, and remote playlists.
 
 ## Stack
 
 - Frontend: React, TypeScript, Vite, Tailwind CSS
 - Native playback: HTMLAudioElement / HTMLVideoElement
 - Adaptive streaming: Shaka Player (HLS and MPEG-DASH)
+- Playlist parsing: built-in M3U, PLS, and XSPF parsers
 - Backend foundation: Python, FastAPI
 - Local persistence: planned
 
@@ -17,7 +18,9 @@ NEXORA is a premium, link-first web media player for direct audio/video URLs and
 - Direct audio and video URLs supported by the browser
 - HLS manifests (`.m3u8`) through Shaka Player
 - MPEG-DASH manifests (`.mpd`) through Shaka Player
-- M3U, PLS and XSPF playlist parsing: planned
+- Remote M3U, PLS, and XSPF playlists
+- Playlist queue with item selection, previous/next navigation, and automatic advance when a track ends
+- Relative playlist entries resolved against the playlist URL
 
 ## Run locally
 
@@ -38,6 +41,14 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
+## Playlist behavior and limits
+
+- Playlist documents are fetched directly by the browser; their host must permit cross-origin access through CORS.
+- Playlist parsing is limited to 2 MB and 500 entries.
+- Only HTTP and HTTPS media URLs are accepted. Embedded credentials and non-web protocols are rejected.
+- Nested playlists are not expanded automatically; load a nested playlist URL separately.
+- HLS manifests (`.m3u8`) are treated as adaptive streams, not ordinary M3U queues.
+
 ## Playback requirements and limitations
 
 - Stream servers must permit browser access through appropriate CORS response headers.
@@ -54,4 +65,4 @@ The backend must not fetch arbitrary user-supplied URLs without strict SSRF prot
 
 ## Project status
 
-Early development. The responsive player shell and first HLS/DASH playback integration are in place; playlist parsing, diagnostics, history, and advanced stream controls remain planned.
+Early development. The responsive player shell, HLS/DASH playback integration, and remote playlist parsing/queue are implemented. Diagnostics, history, favorites, and advanced stream controls remain planned.
